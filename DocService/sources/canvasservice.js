@@ -1158,7 +1158,7 @@ function* commandImgurls(ctx, conn, cmd, outputData) {
             }
           }
           //todo stream
-          const getRes = yield utils.downloadUrlPromise(ctx, urlSource, tenImageDownloadTimeout, tenImageSize, authorizations[i], isInJwtToken);
+          const getRes = yield utils.downloadImagePromise(ctx, urlSource, tenImageDownloadTimeout, tenImageSize, authorizations[i], isInJwtToken);
           data = getRes.body;
           urlParsed = urlModule.parse(urlSource);
         } catch (e) {

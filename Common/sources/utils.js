@@ -271,22 +271,33 @@ function isAllowDirectRequest(ctx, uri, isInJwtToken) {
   }
   return res;
 }
-function addExternalRequestOptions(ctx, uri, isInJwtToken, options, httpAgentOptions, httpsAgentOptions) {
+function addExternalRequestOptions(ctx, uri, isInJwtToken, options, httpAgentOptions, httpsAgentOptions, publicImage = false) {
   let res = false;
   const tenExternalRequestAction = ctx.getCfg('externalRequest.action', cfgExternalRequestAction);
   const tenRequestFilteringAgent = ctx.getCfg('services.CoAuthoring.request-filtering-agent', cfgRequesFilteringAgent);
-  if (isAllowDirectRequest(ctx, uri, isInJwtToken)) {
+  if (publicImage && (!tenExternalRequestAction.blockPrivateIP || tenExternalRequestAction.proxyUrl)) {
+    return false;
+  }
+  if (!publicImage && isAllowDirectRequest(ctx, uri, isInJwtToken)) {
+    options.maxRedirects = 0;
     res = true;
   } else if (tenExternalRequestAction.allow) {
     res = true;
     if (tenExternalRequestAction.blockPrivateIP) {
+      const filterOptions = publicImage ? {allowPrivateIPAddress: false, allowMetaIPAddress: false} : tenRequestFilteringAgent;
+      if (publicImage) {
+        // Axios retains both agents over the whole redirect chain. Bypass
+        // environment proxies so each agent checks the address it connects to.
+        options.maxRedirects = 3;
+        options.proxy = false;
+      }
       options.httpsAgent = new RequestFilteringHttpsAgent({
         ...httpsAgentOptions,
-        ...tenRequestFilteringAgent
+        ...filterOptions
       });
       options.httpAgent = new RequestFilteringHttpAgent({
         ...httpAgentOptions,
-        ...tenRequestFilteringAgent
+        ...filterOptions
       });
     }
     if (tenExternalRequestAction.proxyUrl) {
@@ -340,9 +351,10 @@ function changeOptionsForCompatibilityWithRequest(options, httpAgentOptions, htt
  * @param {boolean} opt_filterPrivate - Optional flag to filter private requests.
  * @param {object} opt_headers - Optional headers to include in the request.
  * @param {boolean} opt_returnStream - Optional flag to return stream.
+ * @param {boolean} opt_publicImage - Keep unsigned image requests on the public egress policy, including redirects.
  * @returns {Promise<{response: axios.AxiosResponse, sha256: string|null, body: Buffer|null, stream: NodeJS.ReadableStream|null}>} - A promise that resolves to object containing response, sha256 hash, and body (null if opt_streamWriter is provided).
  */
-async function downloadUrlPromise(ctx, uri, optTimeout, optLimit, opt_Authorization, opt_filterPrivate, opt_headers, opt_returnStream) {
+async function downloadUrlPromise(ctx, uri, optTimeout, optLimit, opt_Authorization, opt_filterPrivate, opt_headers, opt_returnStream, opt_publicImage) {
   const tenTenantRequestDefaults = ctx.getCfg('services.CoAuthoring.requestDefaults', cfgRequestDefaults);
   const tenTokenOutboxHeader = ctx.getCfg('services.CoAuthoring.token.outbox.header', cfgTokenOutboxHeader);
   const tenTokenOutboxPrefix = ctx.getCfg('services.CoAuthoring.token.outbox.prefix', cfgTokenOutboxPrefix);
@@ -355,7 +367,7 @@ async function downloadUrlPromise(ctx, uri, optTimeout, optLimit, opt_Authorizat
   const httpAgentOptions = {...http.globalAgent.options, ...options};
   changeOptionsForCompatibilityWithRequest(options, httpAgentOptions, httpsAgentOptions);
 
-  if (!addExternalRequestOptions(ctx, uri, opt_filterPrivate, options, httpAgentOptions, httpsAgentOptions)) {
+  if (!addExternalRequestOptions(ctx, uri, opt_filterPrivate, options, httpAgentOptions, httpsAgentOptions, opt_publicImage)) {
     throw new Error('Block external request. See externalRequest config options');
   }
 
@@ -591,6 +603,8 @@ exports.axios = axios;
 exports.httpRequest = httpRequest;
 exports.postRequestPromise = postRequestPromise;
 exports.downloadUrlPromise = downloadUrlPromise;
+exports.downloadImagePromise = (ctx, uri, timeout, limit, authorization, isInJwtToken) =>
+  downloadUrlPromise(ctx, uri, timeout, limit, authorization, isInJwtToken, undefined, false, !isInJwtToken);
 exports.mapAscServerErrorToOldError = function (error) {
   let res = -1;
   switch (error) {
